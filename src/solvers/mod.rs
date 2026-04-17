@@ -1,0 +1,11 @@
+pub mod branch_and_bound;
+pub mod brute_force;
+pub mod held_karp;
+
+use crate::matrix::TspMatrix;
+use crate::solution::{Deadline, SolveResult};
+
+pub trait Solver {
+    fn name(&self) -> &'static str;
+    fn solve(&self, matrix: &TspMatrix, deadline: Deadline) -> SolveResult;
+}

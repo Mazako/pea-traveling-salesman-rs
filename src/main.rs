@@ -12,6 +12,7 @@ use pea_traveling_salesman_rs::solution::Deadline;
 use pea_traveling_salesman_rs::solvers::Solver;
 use pea_traveling_salesman_rs::solvers::branch_and_bound::{BranchAndBound, BranchMode};
 use pea_traveling_salesman_rs::solvers::brute_force::BruteForce;
+use pea_traveling_salesman_rs::solvers::genetic::{CrossoverMode, GeneticAlgorithm};
 use pea_traveling_salesman_rs::solvers::held_karp::HeldKarp;
 use pea_traveling_salesman_rs::solvers::simulated_annealing::{
     InitialTour, SimulatedAnnealing,
@@ -29,6 +30,10 @@ struct Settings {
     sa_inner_factor: f64,
     sa_cooling: f64,
     ts_max_stagnation: usize,
+    ga_population: usize,
+    ga_crossover: CrossoverMode,
+    ga_crossing_factor: f64,
+    ga_mutation_factor: f64,
 }
 
 impl Default for Settings {
@@ -40,6 +45,10 @@ impl Default for Settings {
             sa_inner_factor: 1.0,
             sa_cooling: 0.995,
             ts_max_stagnation: 1000,
+            ga_population: 100,
+            ga_crossover: CrossoverMode::Ox,
+            ga_crossing_factor: 0.8,
+            ga_mutation_factor: 0.01,
         }
     }
 }
@@ -62,12 +71,12 @@ enum MainAction {
 impl fmt::Display for MainAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            MainAction::LoadFile => "Wczytaj graf z pliku",
-            MainAction::GenerateRandom => "Wygeneruj losowy graf",
-            MainAction::SolveCurrent => "Rozwiaz aktualny graf",
-            MainAction::Benchmark => "Testy losowe (benchmark)",
-            MainAction::EditSettings => "Ustawienia",
-            MainAction::Quit => "Wyjdz",
+            MainAction::LoadFile => "Load graph from file",
+            MainAction::GenerateRandom => "Generate random graph",
+            MainAction::SolveCurrent => "Solve current graph",
+            MainAction::Benchmark => "Random instance benchmark",
+            MainAction::EditSettings => "Settings",
+            MainAction::Quit => "Quit",
         })
     }
 }
@@ -81,6 +90,7 @@ enum Method {
     Greedy,
     SimulatedAnnealing,
     TabuSearch,
+    Genetic,
     Back,
 }
 
@@ -90,11 +100,12 @@ impl fmt::Display for Method {
             Method::BruteForce => "Brute force",
             Method::BxBLowCost => "Branch and bound (low cost)",
             Method::BxBDfs => "Branch and bound (DFS)",
-            Method::HeldKarp => "Programowanie dynamiczne (Held-Karp)",
-            Method::Greedy => "Greedy (najblizszy sasiad)",
-            Method::SimulatedAnnealing => "Symulowane wyzarzanie",
+            Method::HeldKarp => "Dynamic programming (Held-Karp)",
+            Method::Greedy => "Greedy (nearest neighbor)",
+            Method::SimulatedAnnealing => "Simulated annealing",
             Method::TabuSearch => "Tabu search",
-            Method::Back => "Wroc do menu",
+            Method::Genetic => "Genetic algorithm",
+            Method::Back => "Back",
         })
     }
 }
@@ -107,6 +118,10 @@ enum SettingItem {
     InnerFactor,
     Cooling,
     Stagnation,
+    GaPopulation,
+    GaCrossover,
+    GaCrossingFactor,
+    GaMutationFactor,
     Back,
 }
 
@@ -114,10 +129,10 @@ impl SettingItem {
     fn label(&self, s: &Settings) -> String {
         match self {
             SettingItem::TimeLimit => {
-                format!("Limit czasu: {} s", s.time_limit.as_secs_f64())
+                format!("Time limit: {} s", s.time_limit.as_secs_f64())
             }
             SettingItem::InitialTour => format!(
-                "Punkt startowy SA/Tabu: {}",
+                "Initial tour (SA/Tabu): {}",
                 match s.initial {
                     InitialTour::Greedy => "greedy",
                     InitialTour::Random => "random",
@@ -129,9 +144,23 @@ impl SettingItem {
             }
             SettingItem::Cooling => format!("Cooling factor (SA): {}", s.sa_cooling),
             SettingItem::Stagnation => {
-                format!("Max iteracji bez poprawy (Tabu): {}", s.ts_max_stagnation)
+                format!("Max iterations without improvement (Tabu): {}", s.ts_max_stagnation)
             }
-            SettingItem::Back => "Wroc do menu".into(),
+            SettingItem::GaPopulation => format!("Population size (GA): {}", s.ga_population),
+            SettingItem::GaCrossover => format!(
+                "Crossover operator (GA): {}",
+                match s.ga_crossover {
+                    CrossoverMode::Ox => "OX",
+                    CrossoverMode::Pmx => "PMX",
+                }
+            ),
+            SettingItem::GaCrossingFactor => {
+                format!("Crossing factor (GA): {}", s.ga_crossing_factor)
+            }
+            SettingItem::GaMutationFactor => {
+                format!("Mutation factor (GA): {}", s.ga_mutation_factor)
+            }
+            SettingItem::Back => "Back".into(),
         }
     }
 }
@@ -149,11 +178,11 @@ impl App {
         loop {
             let header = match &self.matrix {
                 Some(m) => format!(
-                    "Aktualny graf: {} (n = {})",
-                    m.name().unwrap_or("(bez nazwy)"),
+                    "Current graph: {} (n = {})",
+                    m.name().unwrap_or("(unnamed)"),
                     m.n()
                 ),
-                None => "Aktualny graf: brak".into(),
+                None => "Current graph: none".into(),
             };
             println!("\n{header}");
 
@@ -166,7 +195,7 @@ impl App {
                 MainAction::Quit,
             ];
 
-            let action = Select::new("Wybierz opcje", actions)
+            let action = Select::new("Choose option", actions)
                 .with_vim_mode(true)
                 .prompt();
 
@@ -187,29 +216,25 @@ impl App {
         };
         match tsp_io::read_from_file(&path) {
             Ok(m) => {
-                println!(
-                    "Wczytano: {} (n = {})",
-                    path.display(),
-                    m.n()
-                );
+                println!("Loaded: {} (n = {})", path.display(), m.n());
                 self.matrix = Some(m);
             }
-            Err(e) => eprintln!("Blad wczytywania pliku: {e}"),
+            Err(e) => eprintln!("Error reading file: {e}"),
         }
     }
 
     fn generate_random(&mut self) {
-        let Some(n) = prompt_positive_usize("Podaj wielkosc macierzy") else {
+        let Some(n) = prompt_positive_usize("Matrix size") else {
             return;
         };
         let m = TspMatrix::random(n);
-        println!("Wygenerowano losowa macierz n = {n}");
+        println!("Generated random matrix n = {n}");
         self.matrix = Some(m);
     }
 
     fn solve_current(&mut self) {
         let Some(matrix) = self.matrix.as_ref() else {
-            eprintln!("Brak wczytanego grafu — najpierw wczytaj lub wygeneruj.");
+            eprintln!("No graph loaded — load or generate one first.");
             return;
         };
 
@@ -221,12 +246,13 @@ impl App {
             Method::Greedy,
             Method::SimulatedAnnealing,
             Method::TabuSearch,
+            Method::Genetic,
             Method::Back,
         ];
 
         loop {
             let prompt =
-                format!("Wybierz metode (limit {} s)", self.settings.time_limit.as_secs());
+                format!("Choose method (time limit {} s)", self.settings.time_limit.as_secs());
             let choice = Select::new(&prompt, methods.clone())
                 .with_vim_mode(true)
                 .prompt();
@@ -247,6 +273,9 @@ impl App {
                 Method::TabuSearch => {
                     self.run_solver(&self.tabu_config(), matrix);
                 }
+                Method::Genetic => {
+                    self.run_solver(&self.ga_config(), matrix);
+                }
                 Method::Back => break,
             }
         }
@@ -256,7 +285,7 @@ impl App {
         println!("> {}", solver.name());
         match solver.solve(matrix, Deadline::after(self.settings.time_limit)) {
             Ok(sol) => println!("  {sol}"),
-            Err(_) => println!("  Ilosc wierzcholkow: {}\t PORAZKA", matrix.n()),
+            Err(_) => println!("  n: {}\t TIMEOUT", matrix.n()),
         }
     }
 
@@ -286,23 +315,32 @@ impl App {
         }
     }
 
+    fn ga_config(&self) -> GeneticAlgorithm {
+        GeneticAlgorithm {
+            population_size: self.settings.ga_population,
+            crossover: self.settings.ga_crossover,
+            crossing_factor: self.settings.ga_crossing_factor,
+            mutation_factor: self.settings.ga_mutation_factor,
+        }
+    }
+
     fn benchmark(&self) {
-        let Some(graph_size) = prompt_positive_usize("Podaj wielkosc macierzy") else {
+        let Some(graph_size) = prompt_positive_usize("Matrix size") else {
             return;
         };
-        let Some(instance_count) = prompt_positive_usize("Podaj ilosc macierzy") else {
+        let Some(instance_count) = prompt_positive_usize("Number of instances") else {
             return;
         };
-        let with_bf = Confirm::new("Uwzglednic brute force?")
+        let with_bf = Confirm::new("Include brute force?")
             .with_default(false)
             .prompt()
             .unwrap_or(false);
-        let with_heuristics = Confirm::new("Uwzglednic Greedy/SA/Tabu?")
+        let with_heuristics = Confirm::new("Include Greedy/SA/Tabu/GA?")
             .with_default(true)
             .prompt()
             .unwrap_or(true);
 
-        println!("- GRAPH SIZE: {graph_size}   INSTANCE COUNT: {instance_count} -");
+        println!("--- GRAPH SIZE: {graph_size}   INSTANCES: {instance_count} ---");
 
         let matrices: Vec<TspMatrix> =
             (0..instance_count).map(|_| TspMatrix::random(graph_size)).collect();
@@ -317,6 +355,7 @@ impl App {
         if with_heuristics {
             run_bench(&self.sa_config(), &matrices, limit);
             run_bench(&self.tabu_config(), &matrices, limit);
+            run_bench(&self.ga_config(), &matrices, limit);
         }
     }
 
@@ -329,18 +368,22 @@ impl App {
                 SettingItem::InnerFactor,
                 SettingItem::Cooling,
                 SettingItem::Stagnation,
+                SettingItem::GaPopulation,
+                SettingItem::GaCrossover,
+                SettingItem::GaCrossingFactor,
+                SettingItem::GaMutationFactor,
                 SettingItem::Back,
             ];
             let labels: Vec<String> =
                 items.iter().map(|i| i.label(&self.settings)).collect();
-            let pick = Select::new("Ustawienia", labels.clone())
+            let pick = Select::new("Settings", labels.clone())
                 .with_vim_mode(true)
                 .prompt();
             let Ok(label) = pick else { return };
             let idx = labels.iter().position(|l| l == &label).unwrap();
             match items[idx] {
                 SettingItem::TimeLimit => {
-                    if let Some(v) = prompt_positive_f64("Limit czasu w sekundach")
+                    if let Some(v) = prompt_positive_f64("Time limit in seconds")
                         && v > 0.0
                     {
                         self.settings.time_limit = Duration::from_secs_f64(v);
@@ -348,7 +391,7 @@ impl App {
                 }
                 SettingItem::InitialTour => {
                     let opts = vec!["greedy", "random"];
-                    if let Ok(p) = Select::new("Punkt startowy", opts).prompt() {
+                    if let Ok(p) = Select::new("Initial tour", opts).prompt() {
                         self.settings.initial = match p {
                             "random" => InitialTour::Random,
                             _ => InitialTour::Greedy,
@@ -362,7 +405,7 @@ impl App {
                     {
                         self.settings.sa_tau = v;
                     } else {
-                        eprintln!("Tau musi byc w (0, 1).");
+                        eprintln!("Tau must be in (0, 1).");
                     }
                 }
                 SettingItem::InnerFactor => {
@@ -379,12 +422,45 @@ impl App {
                     {
                         self.settings.sa_cooling = v;
                     } else {
-                        eprintln!("Cooling factor musi byc w (0, 1).");
+                        eprintln!("Cooling factor must be in (0, 1).");
                     }
                 }
                 SettingItem::Stagnation => {
-                    if let Some(v) = prompt_positive_usize("Max iteracji bez poprawy") {
+                    if let Some(v) = prompt_positive_usize("Max iterations without improvement") {
                         self.settings.ts_max_stagnation = v;
+                    }
+                }
+                SettingItem::GaPopulation => {
+                    if let Some(v) = prompt_positive_usize("Population size") {
+                        self.settings.ga_population = v;
+                    }
+                }
+                SettingItem::GaCrossover => {
+                    let opts = vec!["OX", "PMX"];
+                    if let Ok(p) = Select::new("Crossover operator", opts).prompt() {
+                        self.settings.ga_crossover = match p {
+                            "PMX" => CrossoverMode::Pmx,
+                            _ => CrossoverMode::Ox,
+                        };
+                    }
+                }
+                SettingItem::GaCrossingFactor => {
+                    if let Some(v) = prompt_positive_f64("Crossing factor (0..1]")
+                        && v > 0.0
+                        && v <= 1.0
+                    {
+                        self.settings.ga_crossing_factor = v;
+                    } else {
+                        eprintln!("Must be in (0, 1].");
+                    }
+                }
+                SettingItem::GaMutationFactor => {
+                    if let Some(v) = prompt_positive_f64("Mutation factor [0..1]")
+                        && (0.0..=1.0).contains(&v)
+                    {
+                        self.settings.ga_mutation_factor = v;
+                    } else {
+                        eprintln!("Must be in [0, 1].");
                     }
                 }
                 SettingItem::Back => return,
@@ -407,12 +483,12 @@ fn pick_graph_file() -> Option<PathBuf> {
         .collect();
     entries.sort();
 
-    let manual = "Inny plik (wpisz sciezke)".to_string();
-    let back = "Wroc".to_string();
+    let manual = "Other (enter path)".to_string();
+    let back = "Back".to_string();
     entries.push(manual.clone());
     entries.push(back.clone());
 
-    let selection = Select::new("Wybierz plik z grafem", entries)
+    let selection = Select::new("Choose graph file", entries)
         .with_vim_mode(true)
         .with_page_size(15)
         .prompt()
@@ -422,7 +498,7 @@ fn pick_graph_file() -> Option<PathBuf> {
         return None;
     }
     if selection == manual {
-        let path = Text::new("Podaj sciezke do pliku:").prompt().ok()?;
+        let path = Text::new("Enter file path:").prompt().ok()?;
         return Some(PathBuf::from(path));
     }
     Some(PathBuf::from(GRAPHS_DIR).join(selection))
@@ -431,16 +507,16 @@ fn pick_graph_file() -> Option<PathBuf> {
 fn prompt_positive_usize(message: &str) -> Option<usize> {
     loop {
         let result = CustomType::<usize>::new(message)
-            .with_error_message("Musi byc liczba calkowita > 0")
+            .with_error_message("Must be a positive integer")
             .prompt();
         match result {
-            Ok(0) => eprintln!("Wartosc musi byc > 0"),
+            Ok(0) => eprintln!("Value must be > 0"),
             Ok(v) => return Some(v),
             Err(InquireError::OperationCanceled | InquireError::OperationInterrupted) => {
                 return None;
             }
             Err(e) => {
-                eprintln!("Blad: {e}");
+                eprintln!("Error: {e}");
                 return None;
             }
         }
@@ -449,7 +525,7 @@ fn prompt_positive_usize(message: &str) -> Option<usize> {
 
 fn prompt_positive_f64(message: &str) -> Option<f64> {
     let result = CustomType::<f64>::new(message)
-        .with_error_message("Musi byc liczba zmiennoprzecinkowa")
+        .with_error_message("Must be a floating-point number")
         .prompt();
     match result {
         Ok(v) => Some(v),

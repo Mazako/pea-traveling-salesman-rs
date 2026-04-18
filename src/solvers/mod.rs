@@ -1,5 +1,6 @@
 pub mod branch_and_bound;
 pub mod brute_force;
+pub mod genetic;
 pub mod held_karp;
 pub mod simulated_annealing;
 pub mod tabu_search;

@@ -12,7 +12,7 @@ impl fmt::Display for Solution {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "Ilosc wierzcholkow: {}\tkoszt: {}\tsciezka: ",
+            "Vertices: {}\tcost: {}\tpath: ",
             self.path.len(),
             self.cost
         )?;
@@ -21,7 +21,7 @@ impl fmt::Display for Solution {
         }
         write!(
             f,
-            "\tczas: {:.3} ms.",
+            "\ttime: {:.3} ms.",
             self.elapsed.as_nanos() as f64 / 1_000_000.0
         )
     }

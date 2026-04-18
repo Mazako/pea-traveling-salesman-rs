@@ -30,7 +30,7 @@ impl fmt::Display for BatchSummary {
             .unwrap_or(f64::NAN);
         write!(
             f,
-            "Ilosc instancji: {}\tSredni czas: {:.6} ms\tOdchylenie standardowe: {:.6} ms\tSukcesow: {:.3}",
+            "Instances: {}\tAvg time: {:.6} ms\tStd dev: {:.6} ms\tSuccess rate: {:.3}",
             self.total_runs,
             avg_ms,
             self.std_ns / 1_000_000.0,

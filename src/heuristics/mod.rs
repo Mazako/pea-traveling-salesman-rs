@@ -14,6 +14,13 @@ pub enum Start {
     Vertex(usize),
 }
 
+/// Initial solution strategy for local-search algorithms (SA, Tabu, GA).
+#[derive(Clone, Copy, Debug)]
+pub enum InitialTour {
+    Greedy,
+    Random,
+}
+
 pub trait Heuristic {
     fn name(&self) -> &'static str;
     fn run(&self, matrix: &TspMatrix, start: Start) -> Solution;

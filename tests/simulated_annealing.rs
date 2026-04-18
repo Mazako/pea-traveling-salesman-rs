@@ -7,9 +7,8 @@ use pea_traveling_salesman_rs::io::read_from_file;
 use pea_traveling_salesman_rs::matrix::TspMatrix;
 use pea_traveling_salesman_rs::solution::Deadline;
 use pea_traveling_salesman_rs::solvers::Solver;
-use pea_traveling_salesman_rs::solvers::simulated_annealing::{
-    InitialTour, SimulatedAnnealing,
-};
+use pea_traveling_salesman_rs::heuristics::InitialTour;
+use pea_traveling_salesman_rs::solvers::simulated_annealing::SimulatedAnnealing;
 
 fn assert_valid_tour(m: &TspMatrix, path: &[usize], reported: u64) {
     assert_eq!(path.len(), m.n());

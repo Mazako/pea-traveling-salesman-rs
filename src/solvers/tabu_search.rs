@@ -2,9 +2,13 @@
 //!
 //! Each iteration scans every (i, j) swap, picks the one with the smallest
 //! delta whose move is not currently tabu (or whose result beats the global
-//! best — the aspiration criterion), applies it, and adds the move to the
-//! tabu list with TTL ≈ √n. After `max_stagnation` iterations without
-//! improvement we restart from the best of 100 random tours.
+//! best — the aspiration criterion), applies it, and marks it tabu for TTL ≈
+//! √n iterations. After `max_stagnation` iterations without improvement we
+//! restart from the best of 100 random tours.
+//!
+//! Tabu expiry is tracked with a epocheration counter: `tabu[i*n+j]` stores the
+//! epocheration at which that move *expires* (i.e. is no longer tabu). Checking
+//! is O(1), and there is no O(n²) decay loop — incrementing `epoch` is enough.
 
 use std::time::Instant;
 
@@ -13,12 +17,11 @@ use rand::seq::SliceRandom;
 use rand::thread_rng;
 
 use crate::heuristics::greedy::Greedy;
-use crate::heuristics::{Heuristic, Start};
+use crate::heuristics::{Heuristic, InitialTour, Start};
 use crate::matrix::TspMatrix;
 use crate::neighborhood::swap_delta;
 use crate::solution::{Deadline, SolveResult, Solution};
 use crate::solvers::Solver;
-use crate::solvers::simulated_annealing::InitialTour;
 
 #[derive(Clone, Copy, Debug)]
 pub struct TabuSearch {
@@ -55,7 +58,6 @@ impl Solver for TabuSearch {
         let mut best_cost = current_cost;
 
         if n < 3 {
-            // Below n=3 every tour has the same cost — no neighborhood to explore.
             return Ok(Solution {
                 path: best_path,
                 cost: best_cost as u64,
@@ -64,14 +66,17 @@ impl Solver for TabuSearch {
         }
 
         let ttl = (n as f64).sqrt().round().max(1.0) as u32;
-        // tabu[i*n + j] = remaining TTL for the (i,j) swap (positions, not vertices)
+        // tabu[i*n+j] = epocheration at which this move expires (0 = never tabu)
         let mut tabu = vec![0u32; n * n];
+        let mut epoch: u32 = 0;
         let mut stagnation = 0usize;
         let mut iter = 0usize;
 
         loop {
             iter += 1;
-            if iter % DEADLINE_CHECK_EVERY == 0 && deadline.expired() {
+            epoch = epoch.wrapping_add(1);
+
+            if iter.is_multiple_of(DEADLINE_CHECK_EVERY) && deadline.expired() {
                 break;
             }
 
@@ -79,26 +84,24 @@ impl Solver for TabuSearch {
             for i in 0..n {
                 for j in (i + 1)..n {
                     let delta = swap_delta(m, &path, i, j);
-                    let is_tabu = tabu[i * n + j] > 0;
+                    let is_tabu = tabu[i * n + j] > epoch;
                     let aspires = current_cost + delta < best_cost;
                     if is_tabu && !aspires {
                         continue;
                     }
-                    if best_move.map_or(true, |(_, _, d)| delta < d) {
+                    if best_move.is_none_or(|(_, _, d)| delta < d) {
                         best_move = Some((i, j, delta));
                     }
                 }
             }
 
-            decay_tabu(&mut tabu);
-
             let Some((bi, bj, bdelta)) = best_move else {
-                break; // every move tabu and none aspirational — give up
+                break;
             };
 
             path.swap(bi, bj);
             current_cost += bdelta;
-            tabu[bi * n + bj] = ttl;
+            tabu[bi * n + bj] = epoch.wrapping_add(ttl);
 
             if current_cost < best_cost {
                 best_cost = current_cost;
@@ -118,7 +121,8 @@ impl Solver for TabuSearch {
                     best_cost = current_cost;
                     best_path.copy_from_slice(&path);
                 }
-                tabu.fill(0);
+                // Jump epoch forward to invalidate all active tabu entries instantly.
+                epoch = epoch.wrapping_add(ttl + 1);
                 stagnation = 0;
             }
         }
@@ -138,14 +142,6 @@ fn initial_tour(kind: InitialTour, m: &TspMatrix, rng: &mut impl Rng) -> Vec<usi
             let mut p: Vec<usize> = (0..m.n()).collect();
             p.shuffle(rng);
             p
-        }
-    }
-}
-
-fn decay_tabu(tabu: &mut [u32]) {
-    for slot in tabu.iter_mut() {
-        if *slot > 0 {
-            *slot -= 1;
         }
     }
 }

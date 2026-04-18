@@ -1,10 +1,14 @@
 //! Simulated Annealing on the random-2-swap neighborhood.
 //!
-//! Starts from a greedy or random tour. The initial temperature is calibrated
-//! so that the average uphill move would be accepted with probability `tau`.
-//! Each temperature runs `n*(n-1)/2 * inner_loop_factor` swaps, then T is
-//! multiplied by `cooling_factor`. We stop when T falls below 1e-7 or the
-//! deadline expires; the best tour seen so far is always returned.
+//! Starts from a greedy or random tour. The initial temperature T0 is
+//! calibrated so that the average uphill move would be accepted with
+//! probability `tau`. Each temperature level runs `n*(n-1)/2 * inner_loop_factor`
+//! swaps, then T is multiplied by `cooling_factor`.
+//!
+//! When T drops below MIN_TEMP we **reheat**: restart from the best solution
+//! found so far with T = T0 and repeat until the deadline. This prevents
+//! wasting the remaining time budget on small instances where cooling completes
+//! in seconds.
 
 use std::time::Instant;
 
@@ -13,17 +17,11 @@ use rand::seq::SliceRandom;
 use rand::thread_rng;
 
 use crate::heuristics::greedy::Greedy;
-use crate::heuristics::{Heuristic, Start};
+use crate::heuristics::{Heuristic, InitialTour, Start};
 use crate::matrix::TspMatrix;
 use crate::neighborhood::{random_swap_pair, swap_delta};
 use crate::solution::{Deadline, SolveResult, Solution};
 use crate::solvers::Solver;
-
-#[derive(Clone, Copy, Debug)]
-pub enum InitialTour {
-    Greedy,
-    Random,
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct SimulatedAnnealing {
@@ -81,38 +79,49 @@ impl Solver for SimulatedAnnealing {
             });
         }
 
-        let mut t = estimate_initial_temperature(m, &path, self.tau, &mut rng);
+        let t0 = estimate_initial_temperature(m, &path, self.tau, &mut rng);
         let inner =
             ((n * (n - 1) / 2) as f64 * self.inner_loop_factor).max(1.0) as usize;
 
         let mut iter: u32 = 0;
-        'cooling: while t > MIN_TEMP {
-            for _ in 0..inner {
-                iter = iter.wrapping_add(1);
-                if iter & DEADLINE_CHECK_MASK == 0 && deadline.expired() {
-                    break 'cooling;
-                }
+        'outer: loop {
+            let mut t = t0;
+            while t > MIN_TEMP {
+                for _ in 0..inner {
+                    iter = iter.wrapping_add(1);
+                    if iter & DEADLINE_CHECK_MASK == 0 && deadline.expired() {
+                        break 'outer;
+                    }
 
-                let (i, j) = random_swap_pair(n, &mut rng);
-                let delta = swap_delta(m, &path, i, j);
+                    let (i, j) = random_swap_pair(n, &mut rng);
+                    let delta = swap_delta(m, &path, i, j);
 
-                let accept = if delta <= 0 {
-                    true
-                } else {
-                    let prob = (-(delta as f64) / t).exp();
-                    rng.r#gen::<f64>() < prob
-                };
+                    let accept = if delta <= 0 {
+                        true
+                    } else {
+                        let prob = (-(delta as f64) / t).exp();
+                        rng.r#gen::<f64>() < prob
+                    };
 
-                if accept {
-                    path.swap(i, j);
-                    current_cost += delta;
-                    if current_cost < best_cost {
-                        best_cost = current_cost;
-                        best_path.copy_from_slice(&path);
+                    if accept {
+                        path.swap(i, j);
+                        current_cost += delta;
+                        if current_cost < best_cost {
+                            best_cost = current_cost;
+                            best_path.copy_from_slice(&path);
+                        }
                     }
                 }
+                t *= self.cooling_factor;
             }
-            t *= self.cooling_factor;
+
+            // Cooling finished — check deadline before reheating.
+            if deadline.expired() {
+                break;
+            }
+            // Reheat: restart from best known solution at full temperature.
+            path.copy_from_slice(&best_path);
+            current_cost = best_cost;
         }
 
         Ok(Solution {

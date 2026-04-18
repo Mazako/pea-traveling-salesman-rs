@@ -6,7 +6,7 @@ use std::time::Duration;
 use inquire::{Confirm, CustomType, InquireError, Select, Text};
 
 use pea_traveling_salesman_rs::heuristics::greedy::Greedy;
-use pea_traveling_salesman_rs::heuristics::{Heuristic, Start};
+use pea_traveling_salesman_rs::heuristics::{Heuristic, InitialTour, Start};
 use pea_traveling_salesman_rs::matrix::TspMatrix;
 use pea_traveling_salesman_rs::solution::Deadline;
 use pea_traveling_salesman_rs::solvers::Solver;
@@ -14,9 +14,7 @@ use pea_traveling_salesman_rs::solvers::branch_and_bound::{BranchAndBound, Branc
 use pea_traveling_salesman_rs::solvers::brute_force::BruteForce;
 use pea_traveling_salesman_rs::solvers::genetic::{CrossoverMode, GeneticAlgorithm};
 use pea_traveling_salesman_rs::solvers::held_karp::HeldKarp;
-use pea_traveling_salesman_rs::solvers::simulated_annealing::{
-    InitialTour, SimulatedAnnealing,
-};
+use pea_traveling_salesman_rs::solvers::simulated_annealing::SimulatedAnnealing;
 use pea_traveling_salesman_rs::solvers::tabu_search::TabuSearch;
 use pea_traveling_salesman_rs::{bench, io as tsp_io};
 
@@ -527,10 +525,7 @@ fn prompt_positive_f64(message: &str) -> Option<f64> {
     let result = CustomType::<f64>::new(message)
         .with_error_message("Must be a floating-point number")
         .prompt();
-    match result {
-        Ok(v) => Some(v),
-        Err(_) => None,
-    }
+    result.ok()
 }
 
 fn run_bench<S: Solver>(solver: &S, matrices: &[TspMatrix], limit: Duration) {

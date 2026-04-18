@@ -7,12 +7,11 @@
 //!      ⌈0.125·pop⌉ in-place random swaps scattered across the parent pool.
 //!   3. Crossover phase: produce ⌈parents·crossing_factor⌉ children via OX
 //!      or PMX from random parent pairs.
-//!   4. Build next generation = parents ++ unique children (genotype dedup)
-//!      ++ random tours to fill to `population_size`.
+//!   4. Build next generation = parents ++ children ++ random tours to fill to
+//!      `population_size`.
 //!
 //! Stops at `deadline`; returns the best tour seen so far.
 
-use std::collections::HashSet;
 use std::time::Instant;
 
 use rand::Rng;
@@ -130,31 +129,18 @@ impl Solver for GeneticAlgorithm {
             }
             children.sort_by_key(|ind| ind.cost);
 
-            let mut seen: HashSet<Vec<usize>> =
-                parents.iter().map(|ind| ind.path.clone()).collect();
             let mut next_gen = parents;
             for child in children {
                 if next_gen.len() >= pop_size {
                     break;
                 }
-                if seen.insert(child.path.clone()) {
-                    next_gen.push(child);
-                }
+                next_gen.push(child);
             }
-            let mut fill_guard = 0u32;
             while next_gen.len() < pop_size {
                 if deadline.expired() {
                     break 'generations;
                 }
-                let ind = random_individual(m, &mut rng);
-                if seen.insert(ind.path.clone()) {
-                    next_gen.push(ind);
-                }
-                fill_guard += 1;
-                if fill_guard > (pop_size as u32).saturating_mul(8) {
-                    // Genotype space saturated — accept whatever we have.
-                    break;
-                }
+                next_gen.push(random_individual(m, &mut rng));
             }
 
             next_gen.sort_by_key(|ind| ind.cost);

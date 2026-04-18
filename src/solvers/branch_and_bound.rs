@@ -139,11 +139,10 @@ fn solve_generic<F: Frontier>(matrix: &TspMatrix, deadline: Deadline) -> SolveRe
                 .ok_or(SolveError::Timeout);
         }
 
-        if let Some((_, ub)) = &best {
-            if current.lower_bound >= *ub {
+        if let Some((_, ub)) = &best
+            && current.lower_bound >= *ub {
                 continue;
             }
-        }
 
         let last = *current.path.last().unwrap();
 
@@ -161,11 +160,10 @@ fn solve_generic<F: Frontier>(matrix: &TspMatrix, deadline: Deadline) -> SolveRe
             let reduction = reduce(n, &mut child_matrix);
             let child_bound = current.lower_bound + step_cost + reduction;
 
-            if let Some((_, ub)) = &best {
-                if child_bound >= *ub {
+            if let Some((_, ub)) = &best
+                && child_bound >= *ub {
                     continue;
                 }
-            }
 
             let mut child_path = current.path.clone();
             child_path.push(next);
@@ -210,8 +208,8 @@ fn reduce(n: usize, matrix: &mut [u64]) -> u64 {
 
     for i in 0..n {
         let row = &mut matrix[i * n..(i + 1) * n];
-        if let Some(min) = row.iter().copied().filter(|&v| v != BLOCKED).min() {
-            if min > 0 {
+        if let Some(min) = row.iter().copied().filter(|&v| v != BLOCKED).min()
+            && min > 0 {
                 total += min;
                 for v in row.iter_mut() {
                     if *v != BLOCKED {
@@ -219,7 +217,6 @@ fn reduce(n: usize, matrix: &mut [u64]) -> u64 {
                     }
                 }
             }
-        }
     }
 
     for j in 0..n {
@@ -227,8 +224,8 @@ fn reduce(n: usize, matrix: &mut [u64]) -> u64 {
             .map(|i| matrix[i * n + j])
             .filter(|&v| v != BLOCKED)
             .min();
-        if let Some(min) = min {
-            if min > 0 {
+        if let Some(min) = min
+            && min > 0 {
                 total += min;
                 for i in 0..n {
                     let cell = &mut matrix[i * n + j];
@@ -237,7 +234,6 @@ fn reduce(n: usize, matrix: &mut [u64]) -> u64 {
                     }
                 }
             }
-        }
     }
 
     total

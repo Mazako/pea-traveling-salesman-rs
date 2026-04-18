@@ -6,16 +6,31 @@ use rand::Rng;
 pub struct TspMatrix {
     n: usize,
     data: Vec<u64>,
+    name: Option<String>,
 }
 
 impl TspMatrix {
     pub fn new(n: usize, data: Vec<u64>) -> Self {
         assert_eq!(data.len(), n * n, "matrix data must be n*n");
-        Self { n, data }
+        Self { n, data, name: None }
+    }
+
+    pub fn with_name(n: usize, data: Vec<u64>, name: impl Into<String>) -> Self {
+        let mut m = Self::new(n, data);
+        m.name = Some(name.into());
+        m
     }
 
     pub fn n(&self) -> usize {
         self.n
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    pub fn set_name(&mut self, name: impl Into<String>) {
+        self.name = Some(name.into());
     }
 
     #[inline]
@@ -37,7 +52,10 @@ impl TspMatrix {
     }
 
     pub fn random(n: usize) -> Self {
-        let mut rng = rand::thread_rng();
+        Self::random_with(n, &mut rand::thread_rng())
+    }
+
+    pub fn random_with<R: Rng>(n: usize, rng: &mut R) -> Self {
         let mut data = vec![0u64; n * n];
         for i in 0..n {
             for j in 0..n {
@@ -46,7 +64,7 @@ impl TspMatrix {
                 }
             }
         }
-        Self { n, data }
+        Self { n, data, name: None }
     }
 }
 

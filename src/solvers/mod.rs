@@ -1,6 +1,7 @@
 pub mod branch_and_bound;
 pub mod brute_force;
 pub mod held_karp;
+pub mod simulated_annealing;
 
 use crate::matrix::TspMatrix;
 use crate::solution::{Deadline, SolveResult};

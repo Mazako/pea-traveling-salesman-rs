@@ -35,7 +35,7 @@ impl Solver for BruteForce {
         let mut iter: u64 = 0;
         while i < m {
             if c[i] < i {
-                if i % 2 == 0 {
+                if i.is_multiple_of(2) {
                     perm.swap(0, i);
                 } else {
                     perm.swap(c[i], i);
